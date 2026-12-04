@@ -1,0 +1,112 @@
+name: Build extension
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths-ignore:
+      - '**/*.md'
+  pull_request:
+    paths-ignore:
+      - '**/*.md'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing release tag to build and attach assets to (e.g. v1.0.0)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build kco-reader
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.RELEASE_TAG || github.ref }}
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Prepare version from release tag
+        if: env.RELEASE_TAG != ''
+        run: |
+          node -e "
+            const fs = require('fs');
+            const raw = process.env.RELEASE_TAG.replace(/^v/i, '');
+            const manifestVer = (raw.match(/^\d+(?:\.\d+){0,3}/) || ['0.0.0'])[0];
+            for (const file of ['package.json', 'public/manifest.json']) {
+              if (!fs.existsSync(file)) continue;
+              const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+              data.version = file.endsWith('manifest.json') ? manifestVer : raw;
+              fs.writeFileSync(file, JSON.stringify(data, null, 2) + '\n');
+            }
+            console.log('Prepared version:', { raw, manifestVer });
+          "
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Install dependencies
+        run: |
+          if (Test-Path package-lock.json) {
+            npm ci
+          } else {
+            npm install --no-audit --no-fund
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Typecheck, test, and build
+        run: |
+          npm run typecheck
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package extension archive
+        run: |
+          if (-not (Test-Path dist/manifest.json -PathType Leaf)) {
+            throw 'Missing build output: dist/manifest.json'
+          }
+          Compress-Archive -Path dist/* -DestinationPath kco-reader.zip -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kco-reader
+          path: kco-reader.zip
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Attach distribution to release
+        if: env.RELEASE_TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $archive = 'kco-reader.zip'
+          gh release upload $env:RELEASE_TAG $archive --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $assetsJson = gh release view $env:RELEASE_TAG --json assets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $assets = ($assetsJson | ConvertFrom-Json).assets
+          $local = Get-Item -LiteralPath $archive
+          $uploaded = @($assets | Where-Object { $_.name -eq $local.Name })
+          if ($uploaded.Count -ne 1 -or $uploaded[0].size -ne $local.Length -or $uploaded[0].state -ne 'uploaded') {
+            throw "Release asset attachment verification failed: $($local.Name)"
+          }
