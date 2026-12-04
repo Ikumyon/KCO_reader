@@ -1,0 +1,96 @@
+export interface BattleNotifySettings {
+  enabled: boolean;
+  includePractice: boolean;
+  showDetail: boolean;
+  silent: boolean;
+}
+
+export interface MapOverlaySettings {
+  showMapBadge: boolean;
+}
+
+export interface ReaderSettings {
+  battleNotify: BattleNotifySettings;
+  mapOverlay: MapOverlaySettings;
+}
+
+export interface SenkaAccountState {
+  firstSeen: number;
+  lastSeen: number;
+  lastExp: number;
+  baseExp: number;
+  lastCheck: number;
+  lastCutoff: number;
+  lastCount: number;
+}
+
+export interface SenkaSnapshot {
+  version: 1;
+  periodStart: number;
+  senka: number;
+  observedSince: number;
+  updatedAt: number;
+}
+
+export interface MapState {
+  inSortie: boolean;
+  mapAreaId: number;
+  mapNo: number;
+  mapLabel: string;
+  cellId: number;
+  isBoss: boolean;
+  eventKind: number;
+  updatedAt: number;
+}
+
+export type BattleKind = 'sortie' | 'combined' | 'practice';
+
+export interface BattleEndEvent {
+  kind: BattleKind;
+  label: string;
+  winRank: string;
+  dropShipName: string;
+  enemyDeckName: string;
+}
+
+export type ReaderGameEvent =
+  | { id: string; kind: 'sortieStart'; mapLabel: string; mapAreaId: number; mapNo: number; at: number }
+  | { id: string; kind: 'bossReached'; mapLabel: string; at: number }
+  | {
+      id: string;
+      kind: 'battleResult';
+      mapLabel: string;
+      isBoss: boolean;
+      winRank: string;
+      dropShipName: string;
+      at: number;
+    }
+  | { id: string; kind: 'retreat'; mapLabel: string; at: number }
+  | { id: string; kind: 'bucket'; mapLabel: string; at: number };
+
+export interface TabSnapshot {
+  active: boolean;
+  error: string;
+  senka: SenkaSnapshot | null;
+  map: MapState;
+  showMapBadge: boolean;
+}
+
+export interface PersistedReaderState {
+  version: 1;
+  settings: ReaderSettings;
+  accounts: Record<string, SenkaAccountState>;
+  tabs: Record<
+    number,
+    {
+      source: string;
+      active: boolean;
+      heartbeat: number;
+      account: string | null;
+      error: string;
+      map: MapState;
+      reachedBoss?: boolean;
+    }
+  >;
+  lastBattleTabId?: number;
+}
