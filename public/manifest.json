@@ -1,5 +1,5 @@
 {
-  "manifest_version": 3,
+  "manifest_version": 2,
   "name": "KCO Reader",
   "version": "1.0.0",
   "description": "艦これ通信を受動観測し、戦闘通知・戦果リーダー・現在海域表示を提供します。",
@@ -12,14 +12,12 @@
     "storage",
     "notifications"
   ],
-  "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'none';"
-  },
+  "content_security_policy": "script-src 'self'; object-src 'self'; connect-src 'none';",
   "background": {
-    "service_worker": "background.js"
+    "scripts": ["background.js"]
   },
   "devtools_page": "devtools.html",
-  "action": {
+  "browser_action": {
     "default_title": "KCO Reader",
     "default_popup": "popup.html",
     "default_icon": {

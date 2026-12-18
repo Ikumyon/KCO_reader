@@ -9,10 +9,23 @@ export interface MapOverlaySettings {
   showMapBadge: boolean;
 }
 
+export interface ReadingSettings {
+  senka: boolean;
+  sortie: boolean;
+  battleResult: boolean;
+  practiceResult: boolean;
+  bucket: boolean;
+}
+
 export interface ReaderSettings {
+  reading: ReadingSettings;
   battleNotify: BattleNotifySettings;
   mapOverlay: MapOverlaySettings;
 }
+
+export type ReaderSettingsPatch = {
+  [Group in keyof ReaderSettings]?: Partial<ReaderSettings[Group]>;
+};
 
 export interface SenkaAccountState {
   firstSeen: number;
@@ -55,6 +68,7 @@ export interface BattleEndEvent {
 
 export type ReaderGameEvent =
   | { id: string; kind: 'sortieStart'; mapLabel: string; mapAreaId: number; mapNo: number; at: number }
+  | { id: string; kind: 'nodeReached'; mapLabel: string; edgeId: number; nodeName: string | null; isBoss: boolean; at: number }
   | { id: string; kind: 'bossReached'; mapLabel: string; at: number }
   | {
       id: string;

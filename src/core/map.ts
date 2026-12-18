@@ -1,4 +1,25 @@
 import type { MapState } from '../shared/types.ts';
+import edges from './edges.json' with { type: 'json' };
+
+// KC3改 35.8.2 の data/edges.json にある [出発元, 到達先] の対応表。
+const mapEdges: Record<string, Record<string, string[]>> = edges;
+
+export function getReachedNode(map: MapState, apiData: unknown) {
+  if (!map.inSortie || map.mapAreaId <= 0 || map.mapNo <= 0 || !apiData || typeof apiData !== 'object') {
+    return null;
+  }
+  const data = apiData as Record<string, unknown>;
+  const edgeId = data.api_no;
+  if (typeof edgeId !== 'number' || !Number.isInteger(edgeId) || edgeId <= 0) return null;
+
+  const world = mapEdges[`World ${map.mapAreaId}-${map.mapNo}`];
+  return {
+    mapLabel: map.mapLabel,
+    edgeId,
+    nodeName: world?.[edgeId]?.[1] ?? null,
+    isBoss: data.api_event_id === 5
+  };
+}
 
 export function createEmptyMapState(): MapState {
   return {

@@ -1,28 +1,30 @@
 // DevTools ネットワーク通信の完全受動観測。能動的なリクエストは一切送信しない。
-const OBSERVED_APIS = new Set([
-  'api_start2/getData',
-  'api_port/port',
-  'api_get_member/basic',
-  'api_get_member/record',
-  'api_req_map/start',
-  'api_req_map/next',
-  'api_req_sortie/battleresult',
-  'api_req_combined_battle/battleresult',
-  'api_req_practice/battle_result',
-  'api_req_nyukyo/start',
-  'api_req_nyukyo/speedchange'
-]);
+import { shouldReadApi } from '../shared/reading.ts';
+import { loadReaderState, normalizeSettings, STORAGE_KEY } from '../shared/storage.ts';
+import type { ReadingSettings } from '../shared/types.ts';
 
 const tabId = chrome.devtools.inspectedWindow.tabId;
 let sourceId = crypto.randomUUID();
 let chain: Promise<void> = Promise.resolve();
+let reading: ReadingSettings | undefined;
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName !== 'local') return;
+  const change = changes[STORAGE_KEY];
+  if (change) reading = normalizeSettings(change.newValue?.settings).reading;
+});
+
+const readingReady = loadReaderState().then(
+  (state) => reading ??= state.settings.reading,
+  () => reading ??= normalizeSettings().reading
+);
 
 function parseEndpoint(url: string): { api: string; server: string } | null {
   try {
     const parsed = new URL(url);
     if (!['http:', 'https:'].includes(parsed.protocol)) return null;
     const api = parsed.pathname.match(/^\/kcsapi\/(.+)$/)?.[1] ?? '';
-    return OBSERVED_APIS.has(api) ? { api, server: parsed.origin } : null;
+    return api ? { api, server: parsed.origin } : null;
   } catch {
     return null;
   }
@@ -62,12 +64,15 @@ function sendToBackground(payload: Record<string, unknown>): Promise<{ error?: s
   return chrome.runtime.sendMessage({ ...payload, tabId, sourceId });
 }
 
-chrome.devtools.network.onRequestFinished.addListener((request) => {
+chrome.devtools.network.onRequestFinished.addListener(async (request) => {
   const url = request.request?.url ?? '';
   const route = parseEndpoint(url);
   if (!route || request.response?.status !== 200) return;
 
   const currentSource = sourceId;
+  const settings = reading ?? await readingReady;
+  if (currentSource !== sourceId || !shouldReadApi(route.api, reading ?? settings)) return;
+
   const postData = request.request?.postData?.text ?? '';
   const bodyPromise = readContent(request).then(
     (value) => ({ ok: true as const, value }),
@@ -78,7 +83,7 @@ chrome.devtools.network.onRequestFinished.addListener((request) => {
     .catch(() => {})
     .then(async () => {
       const res = await bodyPromise;
-      if (currentSource !== sourceId) return;
+      if (currentSource !== sourceId || !shouldReadApi(route.api, reading ?? settings)) return;
       if (!res.ok) throw res.error;
 
       const parsed = JSON.parse(res.value.replace(/^\s*svdata=/, '')) as Record<string, unknown>;

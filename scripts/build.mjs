@@ -85,7 +85,7 @@ async function runBuild() {
     }
   });
 
-  // 3. Background Service Worker (単一 IIFE)
+  // 3. Damecon のバックグラウンドページ用スクリプト (単一 IIFE)
   await build({
     root: rootDir,
     publicDir: false,

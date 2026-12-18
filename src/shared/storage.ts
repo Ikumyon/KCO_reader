@@ -1,11 +1,14 @@
+import { createReadingSettings } from './reading.ts';
 import type {
   PersistedReaderState,
-  ReaderSettings
+  ReaderSettings,
+  ReaderSettingsPatch
 } from './types.ts';
 
 export const STORAGE_KEY = 'kcoReaderStateV1';
 
 export const DEFAULT_READER_SETTINGS: ReaderSettings = {
+  reading: createReadingSettings(true),
   battleNotify: {
     enabled: true,
     includePractice: true,
@@ -26,8 +29,13 @@ export function createInitialPersistedState(): PersistedReaderState {
   };
 }
 
-export function normalizeSettings(raw?: Partial<ReaderSettings>): ReaderSettings {
+export function normalizeSettings(raw?: ReaderSettingsPatch & { reading?: { enabled?: boolean } }): ReaderSettings {
+  const { enabled, ...reading } = raw?.reading ?? {};
   return {
+    reading: enabled === false ? createReadingSettings(false) : {
+      ...DEFAULT_READER_SETTINGS.reading,
+      ...reading
+    },
     battleNotify: {
       ...DEFAULT_READER_SETTINGS.battleNotify,
       ...(raw?.battleNotify ?? {})
@@ -40,7 +48,13 @@ export function normalizeSettings(raw?: Partial<ReaderSettings>): ReaderSettings
 }
 
 export async function loadReaderState(): Promise<PersistedReaderState> {
-  const result = await chrome.storage.local.get(STORAGE_KEY);
+  const result = await new Promise<Record<string, unknown>>((resolve, reject) => {
+    chrome.storage.local.get(STORAGE_KEY, (items) => {
+      const error = chrome.runtime.lastError;
+      if (error) reject(new Error(error.message));
+      else resolve(items);
+    });
+  });
   const stored = result?.[STORAGE_KEY] as Partial<PersistedReaderState> | undefined;
   if (!stored || stored.version !== 1 || !stored.accounts || !stored.tabs) {
     return createInitialPersistedState();
@@ -54,6 +68,12 @@ export async function loadReaderState(): Promise<PersistedReaderState> {
   };
 }
 
-export async function saveReaderState(state: PersistedReaderState): Promise<void> {
-  await chrome.storage.local.set({ [STORAGE_KEY]: state });
+export function saveReaderState(state: PersistedReaderState): Promise<void> {
+  return new Promise((resolve, reject) => {
+    chrome.storage.local.set({ [STORAGE_KEY]: state }, () => {
+      const error = chrome.runtime.lastError;
+      if (error) reject(new Error(error.message));
+      else resolve();
+    });
+  });
 }
