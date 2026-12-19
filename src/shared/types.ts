@@ -1,7 +1,8 @@
 export interface BattleNotifySettings {
   enabled: boolean;
   includePractice: boolean;
-  showDetail: boolean;
+  showRank: boolean;
+  showDrop: boolean;
   silent: boolean;
 }
 
@@ -9,16 +10,16 @@ export interface MapOverlaySettings {
   showMapBadge: boolean;
 }
 
-export interface ReadingSettings {
+export interface RelaySettings {
   senka: boolean;
   sortie: boolean;
-  battleResult: boolean;
-  practiceResult: boolean;
+  battleRank: boolean;
+  drop: boolean;
   bucket: boolean;
 }
 
 export interface ReaderSettings {
-  reading: ReadingSettings;
+  relay: RelaySettings;
   battleNotify: BattleNotifySettings;
   mapOverlay: MapOverlaySettings;
 }
@@ -87,6 +88,7 @@ export interface TabSnapshot {
   error: string;
   senka: SenkaSnapshot | null;
   map: MapState;
+  relaySortie: boolean;
   showMapBadge: boolean;
 }
 

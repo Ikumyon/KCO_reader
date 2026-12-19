@@ -8,21 +8,21 @@ const BATTLE_APIS: Record<string, { kind: BattleKind; label: string }> = {
 
 export function extractBattleEndEvent(
   apiName: string,
-  apiData: unknown
+  apiData: unknown,
+  options?: { readRank?: boolean; readDrop?: boolean }
 ): BattleEndEvent | null {
   const target = BATTLE_APIS[apiName];
   if (!target) return null;
 
   const data = (apiData && typeof apiData === 'object' ? apiData : {}) as Record<string, unknown>;
   const getShip = data.api_get_ship as Record<string, unknown> | undefined;
-  const enemyInfo = data.api_enemy_info as Record<string, unknown> | undefined;
 
   return {
     kind: target.kind,
     label: target.label,
-    winRank: typeof data.api_win_rank === 'string' ? data.api_win_rank : '',
-    dropShipName: typeof getShip?.api_ship_name === 'string' ? getShip.api_ship_name : '',
-    enemyDeckName: typeof enemyInfo?.api_deck_name === 'string' ? enemyInfo.api_deck_name : ''
+    winRank: options?.readRank && typeof data.api_win_rank === 'string' ? data.api_win_rank : '',
+    dropShipName: options?.readDrop && typeof getShip?.api_ship_name === 'string' ? getShip.api_ship_name : '',
+    enemyDeckName: ''
   };
 }
 
@@ -38,30 +38,24 @@ export function buildBattleNotificationContent(
   isTest = false
 ): { title: string; message: string } {
   if (isTest) {
+    const details = [
+      settings.showRank ? '勝利ランクON' : '勝利ランクOFF',
+      settings.showDrop ? 'ドロップON' : 'ドロップOFF'
+    ].join(' / ');
     return {
       title: '【艦これ】戦闘終了（テスト）',
-      message: settings.showDetail
-        ? 'テスト通知です（S勝利 / ドロップ表示ON）'
-        : 'テスト通知です（詳細非表示）'
+      message: `テスト通知です（${details}）`
     };
   }
 
   const label = payload.label || '戦闘終了';
-  const rankText = settings.showDetail && payload.winRank ? formatWinRank(payload.winRank) : '';
+  const rankText = settings.showRank && payload.winRank ? formatWinRank(payload.winRank) : '';
   const title = rankText ? `【艦これ】${label}（${rankText}）` : `【艦これ】${label}`;
 
-  let message: string;
-  if (settings.showDetail) {
-    if (payload.dropShipName) {
-      message = `ドロップ: ${payload.dropShipName}`;
-    } else if (payload.enemyDeckName) {
-      message = `敵艦隊: ${payload.enemyDeckName}`;
-    } else {
-      message = payload.kind === 'practice' ? '演習が終了しました。' : '1戦闘が終了しました。';
-    }
-  } else {
-    message = payload.kind === 'practice' ? '演習が終了しました。' : '1戦闘が終了しました。';
-  }
+  const message =
+    settings.showDrop && payload.dropShipName
+      ? `ドロップ: ${payload.dropShipName}`
+      : (payload.kind === 'practice' ? '演習が終了しました。' : '1戦闘が終了しました。');
 
   return { title, message };
 }

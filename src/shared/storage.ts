@@ -1,4 +1,3 @@
-import { createReadingSettings } from './reading.ts';
 import type {
   PersistedReaderState,
   ReaderSettings,
@@ -8,11 +7,18 @@ import type {
 export const STORAGE_KEY = 'kcoReaderStateV1';
 
 export const DEFAULT_READER_SETTINGS: ReaderSettings = {
-  reading: createReadingSettings(true),
+  relay: {
+    senka: true,
+    sortie: true,
+    battleRank: false,
+    drop: false,
+    bucket: true
+  },
   battleNotify: {
     enabled: true,
     includePractice: true,
-    showDetail: true,
+    showRank: false,
+    showDrop: false,
     silent: false
   },
   mapOverlay: {
@@ -29,12 +35,11 @@ export function createInitialPersistedState(): PersistedReaderState {
   };
 }
 
-export function normalizeSettings(raw?: ReaderSettingsPatch & { reading?: { enabled?: boolean } }): ReaderSettings {
-  const { enabled, ...reading } = raw?.reading ?? {};
+export function normalizeSettings(raw?: ReaderSettingsPatch): ReaderSettings {
   return {
-    reading: enabled === false ? createReadingSettings(false) : {
-      ...DEFAULT_READER_SETTINGS.reading,
-      ...reading
+    relay: {
+      ...DEFAULT_READER_SETTINGS.relay,
+      ...(raw?.relay ?? {})
     },
     battleNotify: {
       ...DEFAULT_READER_SETTINGS.battleNotify,

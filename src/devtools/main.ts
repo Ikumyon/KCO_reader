@@ -1,22 +1,22 @@
 // DevTools ネットワーク通信の完全受動観測。能動的なリクエストは一切送信しない。
-import { shouldReadApi } from '../shared/reading.ts';
+import { getApiReadMode } from '../shared/reading.ts';
 import { loadReaderState, normalizeSettings, STORAGE_KEY } from '../shared/storage.ts';
-import type { ReadingSettings } from '../shared/types.ts';
+import type { ReaderSettings } from '../shared/types.ts';
 
 const tabId = chrome.devtools.inspectedWindow.tabId;
 let sourceId = crypto.randomUUID();
 let chain: Promise<void> = Promise.resolve();
-let reading: ReadingSettings | undefined;
+let currentSettings: ReaderSettings | undefined;
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== 'local') return;
   const change = changes[STORAGE_KEY];
-  if (change) reading = normalizeSettings(change.newValue?.settings).reading;
+  if (change) currentSettings = normalizeSettings(change.newValue?.settings);
 });
 
-const readingReady = loadReaderState().then(
-  (state) => reading ??= state.settings.reading,
-  () => reading ??= normalizeSettings().reading
+const settingsReady = loadReaderState().then(
+  (state) => (currentSettings ??= state.settings),
+  () => (currentSettings ??= normalizeSettings())
 );
 
 function parseEndpoint(url: string): { api: string; server: string } | null {
@@ -70,20 +70,39 @@ chrome.devtools.network.onRequestFinished.addListener(async (request) => {
   if (!route || request.response?.status !== 200) return;
 
   const currentSource = sourceId;
-  const settings = reading ?? await readingReady;
-  if (currentSource !== sourceId || !shouldReadApi(route.api, reading ?? settings)) return;
+  const initialSettings = currentSettings ?? await settingsReady;
+  const initialMode = getApiReadMode(route.api, currentSettings ?? initialSettings);
+  if (currentSource !== sourceId || initialMode === 'none') return;
 
   const postData = request.request?.postData?.text ?? '';
-  const bodyPromise = readContent(request).then(
-    (value) => ({ ok: true as const, value }),
-    (error) => ({ ok: false as const, error })
-  );
+  const bodyPromise = initialMode === 'body'
+    ? readContent(request).then(
+        (value) => ({ ok: true as const, value }),
+        (error) => ({ ok: false as const, error })
+      )
+    : null;
 
   chain = chain
     .catch(() => {})
     .then(async () => {
+      const activeSettings = currentSettings ?? initialSettings;
+      const mode = getApiReadMode(route.api, activeSettings);
+      if (currentSource !== sourceId || mode === 'none') return;
+
+      if (mode === 'signal' || !bodyPromise) {
+        const reply = await sendToBackground({
+          type: 'apiObserve',
+          api: route.api,
+          server: route.server,
+          time: Date.now(),
+          postData
+        });
+        if (reply?.error) throw new Error(reply.error);
+        return;
+      }
+
       const res = await bodyPromise;
-      if (currentSource !== sourceId || !shouldReadApi(route.api, reading ?? settings)) return;
+      if (currentSource !== sourceId || getApiReadMode(route.api, currentSettings ?? activeSettings) === 'none') return;
       if (!res.ok) throw res.error;
 
       const parsed = JSON.parse(res.value.replace(/^\s*svdata=/, '')) as Record<string, unknown>;

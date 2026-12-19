@@ -1,6 +1,6 @@
 import { buildBattleNotificationContent, extractBattleEndEvent } from '../core/battle.ts';
 import { applyMapApiEvent, createEmptyMapState, getReachedNode } from '../core/map.ts';
-import { shouldReadApi } from '../shared/reading.ts';
+import { getApiReadMode } from '../shared/reading.ts';
 import {
   extractSenkaObservation,
   getSenkaSnapshot,
@@ -33,8 +33,9 @@ function buildTabSnapshot(
 ): TabSnapshot {
   const tab = state.tabs[tabId];
   const active = Boolean(tab?.active && now - tab.heartbeat < 45000);
-  const mapState = tab?.map ?? createEmptyMapState();
-  const senka = active && state.settings.reading.senka && tab?.account
+  const { relay, mapOverlay } = state.settings;
+  const mapState = (relay.sortie || mapOverlay.showMapBadge) ? (tab?.map ?? createEmptyMapState()) : createEmptyMapState();
+  const senka = active && relay.senka && tab?.account
     ? getSenkaSnapshot(state.accounts[tab.account])
     : null;
 
@@ -43,7 +44,8 @@ function buildTabSnapshot(
     error: tab?.error ?? '',
     senka,
     map: mapState,
-    showMapBadge: state.settings.mapOverlay.showMapBadge
+    relaySortie: relay.sortie,
+    showMapBadge: mapOverlay.showMapBadge
   };
 }
 
@@ -190,16 +192,16 @@ async function handleMessage(
 
   if (message.type === 'updateSettings') {
     const patch = (message.settings ?? {}) as ReaderSettingsPatch;
-    const previousReading = state.settings.reading;
+    const prevRelay = state.settings.relay;
     state.settings = normalizeSettings({
-      reading: { ...previousReading, ...patch.reading },
+      relay: { ...prevRelay, ...(patch.relay ?? {}) },
       battleNotify: { ...state.settings.battleNotify, ...(patch.battleNotify ?? {}) },
       mapOverlay: { ...state.settings.mapOverlay, ...(patch.mapOverlay ?? {}) }
     });
-    const reading = state.settings.reading;
+    const { relay, mapOverlay } = state.settings;
     for (const tab of Object.values(state.tabs)) {
-      if (previousReading.senka && !reading.senka) tab.account = null;
-      if (previousReading.sortie && !reading.sortie) {
+      if (prevRelay.senka && !relay.senka) tab.account = null;
+      if (!relay.sortie && !mapOverlay.showMapBadge) {
         tab.map = createEmptyMapState();
         tab.reachedBoss = false;
       }
@@ -255,15 +257,17 @@ async function handleMessage(
       tab.error = String(message.error ?? '').slice(0, 200);
     } else if (message.type === 'apiObserve') {
       const api = String(message.api ?? '');
-      const reading = state.settings.reading;
-      if (!shouldReadApi(api, reading)) return { ignored: true };
+      if (getApiReadMode(api, state.settings) === 'none') return { ignored: true };
 
+      const { relay, battleNotify, mapOverlay } = state.settings;
       const server = String(message.server ?? '');
       const time = typeof message.time === 'number' ? message.time : now;
       const envelope = (message.envelope ?? {}) as Record<string, unknown>;
       const apiData = envelope.api_data;
 
-      const senkaObs = reading.senka ? extractSenkaObservation(api, server, envelope, time) : null;
+      const senkaObs = relay.senka && apiData !== undefined
+        ? extractSenkaObservation(api, server, envelope, time)
+        : null;
       if (senkaObs) {
         if (senkaObs.reset) {
           tab.account = null;
@@ -282,12 +286,13 @@ async function handleMessage(
         }
       }
 
+      const trackMap = relay.sortie || mapOverlay.showMapBadge;
       const prevMap = tab.map;
       const prevReachedBoss = Boolean(tab.reachedBoss);
-      if (reading.sortie) tab.map = applyMapApiEvent(tab.map, api, apiData, time);
+      if (trackMap) tab.map = applyMapApiEvent(tab.map, api, apiData, time);
 
       const eventsToPublish: ReaderGameEvent[] = [];
-      if (reading.sortie && api === 'api_req_map/start') {
+      if (relay.sortie && api === 'api_req_map/start') {
         tab.reachedBoss = tab.map.isBoss;
         if (tab.map.mapLabel !== '--') {
           eventsToPublish.push({
@@ -307,7 +312,7 @@ async function handleMessage(
             });
           }
         }
-      } else if (reading.sortie && api === 'api_req_map/next') {
+      } else if (relay.sortie && api === 'api_req_map/next') {
         if (tab.map.isBoss) {
           tab.reachedBoss = true;
           if (!prevReachedBoss && tab.map.mapLabel !== '--') {
@@ -319,7 +324,7 @@ async function handleMessage(
             });
           }
         }
-      } else if (reading.sortie && api === 'api_port/port') {
+      } else if (relay.sortie && api === 'api_port/port') {
         if (prevMap.inSortie && !prevReachedBoss && prevMap.mapLabel !== '--') {
           eventsToPublish.push({
             id: makeEventId(time, `${api}:retreat`),
@@ -331,7 +336,7 @@ async function handleMessage(
         tab.reachedBoss = false;
       }
 
-      if (reading.sortie && (api === 'api_req_map/start' || api === 'api_req_map/next')) {
+      if (relay.sortie && (api === 'api_req_map/start' || api === 'api_req_map/next')) {
         const node = getReachedNode(tab.map, apiData);
         if (node) {
           eventsToPublish.push({
@@ -343,27 +348,45 @@ async function handleMessage(
         }
       }
 
-      const readBattle = api === 'api_req_practice/battle_result'
-        ? reading.practiceResult
-        : reading.battleResult;
-      const battleEvent = readBattle ? extractBattleEndEvent(api, apiData) : null;
-      if (battleEvent) {
-        await notifyBattleEnd(state, battleEvent, tabId, false);
-        if (battleEvent.kind !== 'practice') {
+      const isPractice = api === 'api_req_practice/battle_result';
+      const isSortieBattle =
+        api === 'api_req_sortie/battleresult' ||
+        api === 'api_req_combined_battle/battleresult';
+
+      if (isPractice && battleNotify.enabled && battleNotify.includePractice) {
+        const notifyEvent = extractBattleEndEvent(api, apiData, {
+          readRank: battleNotify.showRank,
+          readDrop: false
+        });
+        if (notifyEvent) await notifyBattleEnd(state, notifyEvent, tabId, false);
+      } else if (isSortieBattle && battleNotify.enabled) {
+        const notifyEvent = extractBattleEndEvent(api, apiData, {
+          readRank: battleNotify.showRank,
+          readDrop: battleNotify.showDrop
+        });
+        if (notifyEvent) await notifyBattleEnd(state, notifyEvent, tabId, false);
+      }
+
+      if (isSortieBattle && (relay.battleRank || relay.drop)) {
+        const relayEvent = extractBattleEndEvent(api, apiData, {
+          readRank: relay.battleRank,
+          readDrop: relay.drop
+        });
+        if (relayEvent) {
           eventsToPublish.push({
             id: makeEventId(time, `${api}:battle`),
             kind: 'battleResult',
             mapLabel: tab.map.mapLabel,
             isBoss: tab.map.isBoss,
-            winRank: battleEvent.winRank,
-            dropShipName: battleEvent.dropShipName,
+            winRank: relayEvent.winRank,
+            dropShipName: relayEvent.dropShipName,
             at: time
           });
         }
       }
 
       const postData = typeof message.postData === 'string' ? message.postData : '';
-      if (reading.bucket && (
+      if (relay.bucket && (
         api === 'api_req_nyukyo/speedchange' ||
         (api === 'api_req_nyukyo/start' && /(?:^|&)api_highspeed=1(?:&|$)/.test(postData))
       )) {

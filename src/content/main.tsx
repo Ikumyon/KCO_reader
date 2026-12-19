@@ -17,7 +17,8 @@ function forwardSenkaToKco(snapshot: TabSnapshot | null): void {
 }
 
 function forwardMapToKco(snapshot: TabSnapshot | null): void {
-  const map = snapshot?.map;
+  if (!snapshot?.relaySortie) return;
+  const map = snapshot.map;
   if (map) {
     window.postMessage(
       {

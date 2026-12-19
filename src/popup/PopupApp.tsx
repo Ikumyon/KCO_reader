@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
-import { createReadingSettings } from '../shared/reading.ts';
+import { createRelaySettings, hasAnyActiveFeature } from '../shared/reading.ts';
 import { DEFAULT_READER_SETTINGS } from '../shared/storage.ts';
-import type { ReaderSettings, ReaderSettingsPatch, ReadingSettings, TabSnapshot } from '../shared/types.ts';
+import type { ReaderSettings, ReaderSettingsPatch, RelaySettings, TabSnapshot } from '../shared/types.ts';
 
-const READING_OPTIONS: ReadonlyArray<{ key: keyof ReadingSettings; label: string }> = [
+const RELAY_OPTIONS: ReadonlyArray<{ key: keyof RelaySettings; label: string }> = [
   { key: 'senka', label: '通常戦果' },
   { key: 'sortie', label: '出撃・海域情報' },
-  { key: 'battleResult', label: '戦闘結果' },
-  { key: 'practiceResult', label: '演習結果' },
+  { key: 'battleRank', label: '勝利ランク' },
+  { key: 'drop', label: 'ドロップ' },
   { key: 'bucket', label: '高速修復材の使用' }
 ];
 
@@ -85,9 +85,10 @@ export function PopupApp() {
   };
 
   const senkaValue = snapshot?.senka ? snapshot.senka.senka.toFixed(2) : '--';
-  const { reading } = settings;
-  const allReadingEnabled = READING_OPTIONS.every(({ key }) => reading[key]);
-  const anyReadingEnabled = READING_OPTIONS.some(({ key }) => reading[key]);
+  const { relay, battleNotify, mapOverlay } = settings;
+  const allRelayEnabled = RELAY_OPTIONS.every(({ key }) => relay[key]);
+  const anyFeatureEnabled = hasAnyActiveFeature(settings);
+  const mapActive = relay.sortie || mapOverlay.showMapBadge;
   const mapLabel = snapshot?.map?.mapLabel ?? '--';
   const mapSub = snapshot?.map?.inSortie
     ? `出撃中${snapshot.map.cellId > 0 ? ` / マス ${snapshot.map.cellId}` : ''}${snapshot.map.isBoss ? ' (BOSS)' : ''}`
@@ -97,8 +98,8 @@ export function PopupApp() {
     <div className="popup-wrap">
       <header className="popup-header">
         <h1 className="popup-title">KCO Reader</h1>
-        <span className={`status-pill ${anyReadingEnabled && snapshot?.active ? 'active' : 'idle'}`}>
-          {anyReadingEnabled ? (snapshot?.active ? 'DevTools 観測中' : 'DevTools 待機中') : '読み取り停止中'}
+        <span className={`status-pill ${anyFeatureEnabled && snapshot?.active ? 'active' : 'idle'}`}>
+          {anyFeatureEnabled ? (snapshot?.active ? 'DevTools 観測中' : 'DevTools 待機中') : '停止中'}
         </span>
       </header>
 
@@ -110,50 +111,38 @@ export function PopupApp() {
           <div className="summary-label">通常戦果</div>
           <div className="summary-value">{senkaValue}</div>
           <div className="summary-sub">
-            {reading.senka ? '2時 / 14時区切り' : '読み取りオフ'}
+            {relay.senka ? '2時 / 14時区切り' : '送信オフ'}
           </div>
         </div>
         <div className="summary-card">
           <div className="summary-label">現在海域</div>
           <div className="summary-value">{mapLabel}</div>
-          <div className="summary-sub">{reading.sortie ? mapSub : '読み取りオフ'}</div>
+          <div className="summary-sub">{mapActive ? mapSub : '読み取りオフ'}</div>
         </div>
       </div>
 
       <section className="section">
-        <h2 className="section-title">読み取り</h2>
+        <h2 className="section-title">通知機能</h2>
         <SettingSwitch
-          label="全体の読み取り"
-          checked={allReadingEnabled}
-          onChange={(checked) => patchSettings({ reading: createReadingSettings(checked) })}
-        />
-        {READING_OPTIONS.map(({ key, label }) => (
-          <SettingSwitch
-            key={key}
-            label={label}
-            checked={reading[key]}
-            onChange={(checked) => void patchSettings({ reading: { [key]: checked } })}
-          />
-        ))}
-      </section>
-
-      <section className="section">
-        <h2 className="section-title">デスクトップ通知</h2>
-        <SettingSwitch
-          label="1戦闘終了時に通知する"
-          checked={settings.battleNotify.enabled}
+          label="戦闘終了を通知する"
+          checked={battleNotify.enabled}
           onChange={(enabled) => void patchSettings({ battleNotify: { enabled } })}
         />
         <div className="notification-options">
           <SettingSwitch
-            label="演習の終了も通知する"
-            checked={settings.battleNotify.includePractice}
+            label="演習終了も通知する"
+            checked={battleNotify.includePractice}
             onChange={(includePractice) => void patchSettings({ battleNotify: { includePractice } })}
           />
           <SettingSwitch
-            label="通知に勝利ランク・ドロップ詳細を表示"
-            checked={settings.battleNotify.showDetail}
-            onChange={(showDetail) => void patchSettings({ battleNotify: { showDetail } })}
+            label="通知に勝利ランクを表示"
+            checked={battleNotify.showRank}
+            onChange={(showRank) => void patchSettings({ battleNotify: { showRank } })}
+          />
+          <SettingSwitch
+            label="通知にドロップ艦を表示"
+            checked={battleNotify.showDrop}
+            onChange={(showDrop) => void patchSettings({ battleNotify: { showDrop } })}
           />
         </div>
         <button type="button" className="test-btn" onClick={() => void handleTestNotify()}>
@@ -163,10 +152,27 @@ export function PopupApp() {
       </section>
 
       <section className="section">
-        <h2 className="section-title">ゲーム画面の表示</h2>
+        <h2 className="section-title">連携先への送信</h2>
+        <SettingSwitch
+          label="連携先への送信（全体）"
+          checked={allRelayEnabled}
+          onChange={(checked) => void patchSettings({ relay: createRelaySettings(checked) })}
+        />
+        {RELAY_OPTIONS.map(({ key, label }) => (
+          <SettingSwitch
+            key={key}
+            label={label}
+            checked={relay[key]}
+            onChange={(checked) => void patchSettings({ relay: { [key]: checked } })}
+          />
+        ))}
+      </section>
+
+      <section className="section">
+        <h2 className="section-title">画面表示</h2>
         <SettingSwitch
           label="出撃中に現在海域バッジを表示"
-          checked={settings.mapOverlay.showMapBadge}
+          checked={mapOverlay.showMapBadge}
           onChange={(showMapBadge) => void patchSettings({ mapOverlay: { showMapBadge } })}
         />
       </section>
